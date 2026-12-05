@@ -6,7 +6,11 @@ from app.infrastructure.tools.models import ResolvedCompany, ToolFailure, ToolSo
 
 
 class YahooFinanceTool:
-    """Small, source-attributed adapter for Yahoo Finance's public query endpoints."""
+    """Source-attributed adapter for Yahoo Finance search and news.
+
+    Profile and financial statements come from SEC EDGAR instead: Yahoo's ``quoteSummary`` endpoint
+    now requires a cookie and crumb (HTTP 401) and is unofficial, while EDGAR is the primary source.
+    """
 
     publisher = "Yahoo Finance"
     base_url = "https://query1.finance.yahoo.com"
@@ -35,24 +39,6 @@ class YahooFinanceTool:
             name=quote.get("longname") or quote.get("shortname") or quote["symbol"],
             exchange=quote.get("exchDisp"),
         )
-
-    def profile(self, ticker: str) -> tuple[dict[str, Any], list[ToolSource]]:
-        data = self._quote_summary(ticker, "assetProfile,summaryProfile")
-        result = data.get("quoteSummary", {}).get("result") or []
-        if not result:
-            raise ToolFailure(f"Profile data is unavailable for {ticker}")
-        profile = result[0].get("assetProfile") or result[0].get("summaryProfile") or {}
-        return profile, [self._source(ticker, "Company profile")]
-
-    def financials(self, ticker: str) -> tuple[dict[str, Any], list[ToolSource]]:
-        modules = (
-            "incomeStatementHistory,balanceSheetHistory,cashflowStatementHistory,financialData"
-        )
-        data = self._quote_summary(ticker, modules)
-        result = data.get("quoteSummary", {}).get("result") or []
-        if not result:
-            raise ToolFailure(f"Financial statement data is unavailable for {ticker}")
-        return result[0], [self._source(ticker, "Financial statements")]
 
     def news(self, query: str) -> tuple[list[dict[str, Any]], list[ToolSource]]:
         try:
@@ -84,17 +70,6 @@ class YahooFinanceTool:
             for item in normalized
         ]
         return normalized, sources
-
-    def _quote_summary(self, ticker: str, modules: str) -> dict[str, Any]:
-        try:
-            response = self._client.get(
-                f"{self.base_url}/v10/finance/quoteSummary/{ticker}", params={"modules": modules}
-            )
-            response.raise_for_status()
-            payload: dict[str, Any] = response.json()
-            return payload
-        except (httpx.HTTPError, ValueError) as error:
-            raise ToolFailure(f"Yahoo Finance data is unavailable for {ticker}") from error
 
     def _source(self, ticker: str, title: str) -> ToolSource:
         return ToolSource(

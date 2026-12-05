@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/DhritiSoni4/AI-Investment-Research-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/DhritiSoni4/AI-Investment-Research-Agent/actions/workflows/ci.yml)
 
-An equity-research platform where **every claim an LLM makes must cite evidence, and code checks it**. Specialist agents collect primary-source data (Yahoo Finance, SEC EDGAR); a Claude-backed "investment committee" writes a bull/bear/risk report; a deterministic verifier drops any claim whose citation is invalid or whose numbers the cited evidence does not support. A separate quant package provides a look-ahead-safe backtester to test signals honestly.
+An equity-research platform where **every claim an LLM makes must cite evidence, and code checks it**. Specialist agents collect primary-source data (SEC EDGAR XBRL financials, 10-K text retrieved with BM25, Yahoo Finance headlines); a Claude-backed "investment committee" writes a bull/bear/risk report; a deterministic verifier drops any claim whose citation is invalid or whose numbers the cited evidence does not support. A separate quant package provides a look-ahead-safe backtester to test signals honestly.
 
-> **Status:** backend pipeline, grounding verifier, quant engine and CI are working. The dashboard UI still shows representative data and is not yet wired to live results. Educational project, **not investment advice**.
+> **Status:** backend pipeline, grounding verifier, filing retrieval, quant engine, live dashboard and CI are working. Educational project, **not investment advice**.
 
 ## How it works
 
@@ -12,7 +12,7 @@ An equity-research platform where **every claim an LLM makes must cite evidence,
 flowchart LR
   UI["Next.js dashboard"] --> API["FastAPI /api/v1"]
   API -->|"POST /execute"| Run["Background research run"]
-  Run --> Agents["Profile · Financials · SEC · News · Sentiment"]
+  Run --> Agents["Profile · Financials · SEC · 10-K retrieval · News · Sentiment"]
   Agents -->|"source-attributed artifacts"| DB[("PostgreSQL")]
   Agents --> Evidence["Numbered evidence list"]
   Evidence --> Claude["Claude (forced tool use, evidence-only)"]
@@ -20,6 +20,10 @@ flowchart LR
   Verify -->|"investment_committee artifact"| DB
   API -->|"SSE /events"| UI
 ```
+
+### Filing retrieval (the retrieval half of RAG)
+
+[`filing_rag.py`](backend/app/services/filing_rag.py) downloads the latest 10-K, strips it to text, splits it into section-aware chunks (Business, Risk Factors, MD&A...) and ranks them per theme with a from-scratch **BM25** index. The top passages become numbered evidence, so the committee can cite filing text and the verifier checks any number it quotes. Retrieval is lexical: there are no embeddings and no vector store.
 
 ### Grounded report generation
 
@@ -49,11 +53,13 @@ See [`report_synthesis.py`](backend/app/services/report_synthesis.py) and its [t
 ## Run locally
 
 ```bash
-cp .env.example .env        # add ANTHROPIC_API_KEY to enable the committee report
+cp .env.example .env        # add ANTHROPIC_API_KEY (committee report) and RESEARCH_USER_AGENT (SEC)
 docker compose up --build   # dashboard :3000, API docs :8000/docs
 ```
 
 Without `ANTHROPIC_API_KEY` the committee step is skipped and the specialist agents still run.
+
+SEC EDGAR rejects anonymous clients, so set `RESEARCH_USER_AGENT` to `YourApp your-contact@example.com` in your own `.env` (never committed). Without it, the SEC-backed agents report a clear error instead of data.
 
 Individual services:
 
@@ -84,13 +90,14 @@ docs/                    Architecture notes
 
 - Sentiment is a deterministic headline-keyword classifier, not analyst sentiment.
 - The grounding check verifies numbers and citations, not reasoning quality or qualitative claims.
-- Yahoo Finance endpoints are unofficial and can change or rate-limit.
+- Filing retrieval is BM25 keyword search, so it can miss paraphrases an embedding model would catch.
+- Financials come from SEC XBRL tags; companies that use unusual tags can show `n/a` for a metric.
+- Yahoo Finance is only used for headlines; its endpoints are unofficial and can change or rate-limit.
 - Backtests are not yet connected to LLM ratings; no performance claim is made.
-- Dashboard is not yet connected to live research results; no deployed demo or screenshots yet.
+- No deployed demo yet; run it locally.
 
 ## Roadmap
 
-- Wire the dashboard to sessions, the SSE stream and the committee report
 - Evaluate LLM ratings against a momentum baseline with walk-forward backtests
 - Deploy (Railway API, Vercel web) and add a demo recording
 - Authentication, portfolios, background job queue and tracing

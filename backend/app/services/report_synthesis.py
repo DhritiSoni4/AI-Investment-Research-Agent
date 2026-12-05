@@ -101,6 +101,29 @@ def build_evidence(artifacts: list[dict[str, Any]]) -> list[EvidenceItem]:
                 add(f"{agent}.{key} = {_humanize(float(value))}", primary, (float(value),))
             elif isinstance(value, str):
                 add(f"{agent}.{key}: {value[:500]}", primary)
+            elif key == "history" and isinstance(value, list):
+                for row in value:
+                    figures = {k: v for k, v in row.items() if isinstance(v, int | float)}
+                    label = ", ".join(f"{k}={_humanize(float(v))}" for k, v in figures.items())
+                    add(
+                        f"Fiscal year ended {row.get('fiscal_year_end')}: {label}",
+                        primary,
+                        tuple(float(v) for v in figures.values()),
+                    )
+            elif key == "passages" and isinstance(value, list):
+                for passage in value:
+                    text = str(passage.get("text", ""))
+                    add(
+                        f"{passage.get('form', '10-K')} {passage.get('section', '')} "
+                        f'({passage.get("theme", "")}): "{text}"',
+                        {
+                            **primary,
+                            "title": (
+                                f"{passage.get('form', '10-K')} {passage.get('section', '')}"
+                            ).strip(),
+                        },
+                        tuple(_claim_numbers(text)),
+                    )
             elif key == "filings" and isinstance(value, list):
                 for filing in value:
                     src = by_url.get(filing.get("url"), primary)

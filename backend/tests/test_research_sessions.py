@@ -39,7 +39,7 @@ def test_creates_session_and_exposes_a_plan(client: TestClient) -> None:
     body = response.json()
     assert body["status"] == "planned"
     assert body["normalized_query"] == "analyze nvidia"
-    assert len(body["research_plan"]["steps"]) == 5
+    assert len(body["research_plan"]["steps"]) == 7
     assert [event["type"] for event in body["events"]] == ["research.started", "plan.created"]
 
 

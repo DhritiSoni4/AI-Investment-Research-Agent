@@ -11,6 +11,7 @@ from app.infrastructure.database import SessionLocal
 from app.infrastructure.tools.models import ResolvedCompany, ToolFailure, ToolSource
 from app.infrastructure.tools.sec_edgar import SecEdgarTool
 from app.infrastructure.tools.yahoo_finance import YahooFinanceTool
+from app.services.filing_rag import chunk_filing, html_to_text, retrieve_passages
 from app.services.report_synthesis import AnthropicReportModel, build_evidence, synthesize_report
 
 
@@ -88,12 +89,17 @@ def execute_research(session_id: UUID) -> None:
             db.commit()
             return
 
+        context: dict[str, Any] = {}
         session_events: list[
             tuple[str, Callable[[ResolvedCompany], tuple[str, dict[str, Any], list[ToolSource]]]]
         ] = [
             ("company_profile", lambda resolved: _company_profile_agent(tools, resolved)),
             ("financial_analysis", lambda resolved: _financial_analysis_agent(tools, resolved)),
-            ("sec_filings", lambda resolved: _sec_filing_agent(tools, resolved)),
+            ("sec_filings", lambda resolved: _sec_filing_agent(tools, resolved, context)),
+            (
+                "filing_retrieval",
+                lambda resolved: _filing_retrieval_agent(tools, resolved, context),
+            ),
             ("news", lambda resolved: _news_agent(tools, resolved)),
             ("sentiment", lambda resolved: _sentiment_agent(tools, resolved)),
         ]
@@ -288,62 +294,114 @@ def _record_event(
 def _company_profile_agent(
     tools: ResearchTools, company: ResolvedCompany
 ) -> tuple[str, dict[str, Any], list[ToolSource]]:
-    profile, sources = tools.finance.profile(company.ticker)
+    profile, sources = tools.sec.company_profile(company.ticker)
     output = {
         "ticker": company.ticker,
         "company_name": company.name,
-        "exchange": company.exchange,
-        "industry": profile.get("industry"),
-        "sector": profile.get("sector"),
+        "exchange": profile.get("exchange") or company.exchange,
+        "industry": profile.get("sic_description"),
+        "fiscal_year_end": profile.get("fiscal_year_end"),
+        "state_of_incorporation": profile.get("state_of_incorporation"),
         "website": profile.get("website"),
-        "employees": profile.get("fullTimeEmployees"),
-        "business_summary": profile.get("longBusinessSummary"),
+        "filer_category": profile.get("category"),
     }
-    return f"Company profile collected for {company.name} ({company.ticker}).", output, sources
+    return f"SEC company profile collected for {company.name} ({company.ticker}).", output, sources
+
+
+def _growth_pct(series: list[dict[str, Any]]) -> float | None:
+    if len(series) < 2 or not series[-2]["value"]:
+        return None
+    return round((float(series[-1]["value"]) / float(series[-2]["value"]) - 1) * 100, 1)
 
 
 def _financial_analysis_agent(
     tools: ResearchTools, company: ResolvedCompany
 ) -> tuple[str, dict[str, Any], list[ToolSource]]:
-    statements, sources = tools.finance.financials(company.ticker)
-    financial_data = statements.get("financialData", {})
-    income = (statements.get("incomeStatementHistory", {}).get("incomeStatementHistory") or [{}])[0]
-    balance = (statements.get("balanceSheetHistory", {}).get("balanceSheetStatements") or [{}])[0]
-    cashflow = (statements.get("cashflowStatementHistory", {}).get("cashflowStatements") or [{}])[0]
+    series, sources = tools.sec.annual_financials(company.ticker)
 
-    def value(item: Any) -> Any:
-        return item.get("raw") if isinstance(item, dict) else item
+    def latest(name: str) -> float | None:
+        return series[name][-1]["value"] if series.get(name) else None
 
+    revenue, net_income = latest("revenue"), latest("net_income")
+    ocf, capex = latest("operating_cash_flow"), latest("capital_expenditure")
+    last = series["revenue"] or series["net_income"]
+    history = []
+    for point in series["revenue"] or series["net_income"]:
+        row: dict[str, Any] = {"fiscal_year_end": point["end"]}
+        for name in ("revenue", "net_income"):
+            match = next((p for p in series.get(name, []) if p["end"] == point["end"]), None)
+            if match:
+                row[name] = match["value"]
+        history.append(row)
     output = {
         "ticker": company.ticker,
-        "currency": income.get("currencyCode"),
-        "revenue": value(income.get("totalRevenue")),
-        "gross_profit": value(income.get("grossProfit")),
-        "operating_income": value(income.get("operatingIncome")),
-        "net_income": value(income.get("netIncome")),
-        "free_cash_flow": value(
-            financial_data.get("freeCashflow") or cashflow.get("totalCashFromOperatingActivities")
-        ),
-        "cash": value(balance.get("cash")),
-        "total_debt": value(financial_data.get("totalDebt")),
-        "current_ratio": value(financial_data.get("currentRatio")),
-        "return_on_equity": value(financial_data.get("returnOnEquity")),
+        "fiscal_year_end": last[-1]["end"],
+        "revenue": revenue,
+        "gross_profit": latest("gross_profit"),
+        "operating_income": latest("operating_income"),
+        "net_income": net_income,
+        "operating_cash_flow": ocf,
+        "free_cash_flow": (ocf - capex) if ocf is not None and capex is not None else None,
+        "cash": latest("cash"),
+        "total_assets": latest("total_assets"),
+        "total_liabilities": latest("total_liabilities"),
+        "revenue_growth_pct": _growth_pct(series["revenue"]),
+        "net_income_growth_pct": _growth_pct(series["net_income"]),
+        "net_margin_pct": round(net_income / revenue * 100, 1)
+        if revenue and net_income is not None
+        else None,
+        "history": history,
     }
     return (
-        f"Latest available financial statement metrics collected for {company.ticker}.",
+        f"Audited annual metrics collected from SEC filings for {company.ticker} "
+        f"(fiscal year ended {last[-1]['end']}).",
         output,
         sources,
     )
 
 
 def _sec_filing_agent(
-    tools: ResearchTools, company: ResolvedCompany
+    tools: ResearchTools, company: ResolvedCompany, context: dict[str, Any]
 ) -> tuple[str, dict[str, Any], list[ToolSource]]:
     filings, sources = tools.sec.latest_filings(company.ticker)
+    context["filings"] = filings
     return (
         f"Found {len(filings)} recent 10-K/10-Q filings for {company.ticker}.",
         {"ticker": company.ticker, "filings": filings},
         sources,
+    )
+
+
+def _filing_retrieval_agent(
+    tools: ResearchTools, company: ResolvedCompany, context: dict[str, Any]
+) -> tuple[str, dict[str, Any], list[ToolSource]]:
+    """Retrieve themed passages (business, risks, performance, liquidity) from the latest 10-K."""
+    annual = next((f for f in context.get("filings", []) if f["form"] == "10-K"), None)
+    if annual is None:
+        raise ToolFailure(
+            f"No recent 10-K filing is available to retrieve from for {company.ticker}"
+        )
+    chunks = chunk_filing(html_to_text(tools.sec.filing_html(annual["url"])))
+    if not chunks:
+        raise ToolFailure("The latest 10-K could not be parsed into readable sections")
+    passages = retrieve_passages(chunks)
+    for passage in passages:
+        passage["form"] = "10-K"
+    source = ToolSource(
+        title=f"Form 10-K filed {annual['filing_date']}",
+        url=annual["url"],
+        publisher="U.S. Securities and Exchange Commission",
+    )
+    return (
+        f"Indexed {len(chunks)} sections of the latest 10-K; retrieved {len(passages)} passages.",
+        {
+            "ticker": company.ticker,
+            "filing_date": annual["filing_date"],
+            "chunks_indexed": len(chunks),
+            "passages": passages,
+            "method": "BM25 lexical retrieval over the 10-K text; no embeddings.",
+        },
+        [source],
     )
 
 

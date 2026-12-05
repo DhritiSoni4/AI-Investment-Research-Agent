@@ -9,9 +9,14 @@ from app.schemas.research import CreateResearchSessionRequest, ResearchPlan, Res
 
 _PLAN_STEPS: Final[tuple[tuple[str, str], ...]] = (
     ("Planner Agent", "Create an auditable research plan and task order."),
-    ("Company Profile Agent", "Map the business, segments, competitors, and management."),
-    ("Financial Analysis Agent", "Assess financial performance and quality metrics."),
-    ("News & SEC Agents", "Collect recent developments and primary-source disclosures."),
+    (
+        "Company Profile Agent",
+        "Identify the issuer from SEC records (industry, exchange, fiscal year).",
+    ),
+    ("Financial Analysis Agent", "Extract audited annual metrics from SEC XBRL filings."),
+    ("SEC Filings Agent", "Locate the latest 10-K and 10-Q filings."),
+    ("Filing Retrieval Agent", "Retrieve the most relevant passages from the latest 10-K."),
+    ("News & Sentiment Agents", "Collect recent developments and classify headline tone."),
     ("Investment Committee", "Synthesize evidence into an investment recommendation."),
 )
 
@@ -54,7 +59,10 @@ def create_research_session(db: Session, request: CreateResearchSessionRequest) 
             sequence=2,
             type="plan.created",
             title="Research plan ready",
-            detail="Five specialized agents have been queued. No model reasoning is exposed.",
+            detail=(
+                f"{len(plan.steps)} specialized steps have been queued. "
+                "No model reasoning is exposed."
+            ),
             payload=plan.model_dump(),
         ),
     ]
