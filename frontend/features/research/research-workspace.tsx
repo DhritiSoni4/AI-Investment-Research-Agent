@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 import { AlertCircle, Loader2, Search, Sparkles } from "lucide-react";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ResearchSessionDetail } from "@/lib/api";
 import { AgentTimeline } from "./agent-timeline";
 import { ErrorCard, FinancialsPanel } from "./financials-panel";
@@ -15,10 +15,18 @@ import { useResearchRun } from "./use-research-run";
 
 const EXAMPLES = ["NVIDIA", "Apple", "Microsoft", "Costco"];
 
-export function ResearchWorkspace({ sample = null }: { sample?: ResearchSessionDetail | null }) {
+export function ResearchWorkspace({ sample = null, demo = false }: { sample?: ResearchSessionDetail | null; demo?: boolean }) {
   const { run, start, open, showSample, reset } = useResearchRun();
+  // Hosted demo without an API: open the recorded sample once on first render.
+  const demoShown = useRef(false);
+  useEffect(() => {
+    if (demo && sample && !demoShown.current) {
+      demoShown.current = true;
+      showSample(sample);
+    }
+  }, [demo, sample, showSample]);
   const [query, setQuery] = useState("");
-  const busy = run.phase === "starting" || run.phase === "running";
+  const busy = run.phase === "starting" || run.phase === "running" || demo;
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (query.trim().length >= 2 && !busy) void start(query.trim());
@@ -71,8 +79,8 @@ export function ResearchWorkspace({ sample = null }: { sample?: ResearchSessionD
 
       {run.isSample && (
         <div role="note" className="mt-5 rounded-xl border border-amber-300/30 bg-amber-300/[0.06] p-4 text-sm text-amber-100">
-          <b>Recorded sample.</b> This is a saved research session, not a live run. Start the API and search a company to run the agents on current filings.
-          <button onClick={reset} className="ml-3 underline">Clear</button>
+          <b>Recorded sample.</b> {demo ? "This hosted demo shows a saved research run; clone the repo and add API keys to research any company live." : "This is a saved research session, not a live run. Start the API and search a company to run the agents on current filings."}
+          {!demo && <button onClick={reset} className="ml-3 underline">Clear</button>}
         </div>
       )}
 
@@ -92,7 +100,7 @@ export function ResearchWorkspace({ sample = null }: { sample?: ResearchSessionD
         </div>
       )}
 
-      {!session && run.phase !== "starting" && (
+      {!demo && !session && run.phase !== "starting" && (
         <div className="mt-7"><RecentSessions onOpen={(id) => void open(id)} /></div>
       )}
     </div>

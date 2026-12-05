@@ -40,7 +40,7 @@ export function DashboardShell() {
             <p className="text-sm text-[#91a0bb]" suppressHydrationWarning>{today}</p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">Research workspace</h1>
           </header>
-          <ResearchWorkspace sample={SAMPLE_SESSION} />
+          <ResearchWorkspace sample={SAMPLE_SESSION} demo={process.env.NEXT_PUBLIC_DEMO_MODE === "sample"} />
         </section>
       </div>
     </main>

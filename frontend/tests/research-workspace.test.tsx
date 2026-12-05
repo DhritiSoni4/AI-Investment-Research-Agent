@@ -102,4 +102,11 @@ describe("ResearchWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: /View sample report/ }));
     expect(await screen.findByText(/ANTHROPIC_API_KEY is not configured on the server/)).toBeInTheDocument();
   });
+
+  it("demo mode opens the sample immediately and disables live search", async () => {
+    renderWorkspace({ sample: SESSION, demo: true });
+    expect(await screen.findByRole("note")).toHaveTextContent(/hosted demo/);
+    expect(screen.getByRole("button", { name: "Research" })).toBeDisabled();
+    expect(calls).toHaveLength(0);
+  });
 });

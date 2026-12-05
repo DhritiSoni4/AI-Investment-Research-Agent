@@ -75,6 +75,16 @@ cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 cd frontend && npm run typecheck && npm test && npm run build
 ```
 
+## Hosted demo (no backend needed)
+
+The dashboard can run as a static site that opens a recorded research session. Capture one with your own keys, then deploy `frontend/` (e.g. on Vercel) with `NEXT_PUBLIC_DEMO_MODE=sample`:
+
+```bash
+cd backend && python scripts/capture_sample.py "Apple"   # needs backend/.env keys
+```
+
+This writes `frontend/features/research/sample.json`; point `sample.ts` at it. The page labels it as a recorded sample, never as a live run.
+
 ## Repository layout
 
 ```text
